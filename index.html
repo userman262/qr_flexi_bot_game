@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+    <style>
+        body { margin: 0; padding: 0; background: #17212b; color: white; font-family: sans-serif; text-align: center; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+        #canvas-container { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; }
+        canvas { touch-action: none; max-width: 100%; max-height: 100%; }
+        .controls { padding: 10px; display: flex; justify-content: center; }
+        button { padding: 15px 30px; font-size: 18px; background: #5288c1; color: white; border: none; border-radius: 10px; cursor: pointer; width: 90%; max-width: 400px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="canvas-container">
+        <canvas id="canvas"></canvas>
+    </div>
+    
+    <div class="controls">
+        <button id="applyBtn" onclick="sendData()">✅ ПРИМЕНИТЬ И ПРОЧИТАТЬ</button>
+    </div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+        
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        
+        let img = new Image();
+        let points = [];
+        let draggingIndex = -1;
+        let imgWidth = 0, imgHeight = 0;
+        let scale = 1;
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const imgData = urlParams.get('img');
+
+        if (imgData) {
+            initImage(imgData);
+        } else {
+            ctx.fillStyle = "white";
+            ctx.font = "20px sans-serif";
+            ctx.fillText("Ошибка: картинка не найдена", 50, 50);
+        }
+
+        function initImage(src) {
+            img.src = src;
+            img.onload = () => {
+                imgWidth = img.width;
+                imgHeight = img.height;
+                
+                const maxWidth = window.innerWidth - 20;
+                const maxHeight = window.innerHeight - 120;
+                scale = Math.min(maxWidth / img.width, maxHeight / img.height);
+                
+                canvas.width = img.width * scale;
+                canvas.height = img.height * scale;
+                
+                // Сетка по умолчанию (на весь экран)
+                points = [
+                    {x: 0, y: 0}, 
+                    {x: canvas.width, y: 0}, 
+                    {x: canvas.width, y: canvas.height}, 
+                    {x: 0, y: canvas.height}
+                ];
+                
+                findQrCode(img);
+                draw();
+            };
+        }
+
+        function findQrCode(imageObj) {
+            const maxDim = 2000; 
+            let w = imgWidth, h = imgHeight;
+            if (w > maxDim || h > maxDim) {
+                const ratio = Math.min(maxDim / w, maxDim / h);
+                w = w * ratio;
+                h = h * ratio;
+            }
+            
+            const offscreenCanvas = document.createElement('canvas');
+            offscreenCanvas.width = w;
+            offscreenCanvas.height = h;
+            const offCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
+            offCtx.drawImage(imageObj, 0, 0, w, h);
+            
+            const imageData = offCtx.getImageData(0, 0, w, h);
+
+            // 1. Пытаемся распознать через jsQR
+            try {
+                const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "attemptBoth" });
+                if (code && code.location) {
+                    const scaleW = (imgWidth / w) * scale;
+                    const scaleH = (imgHeight / h) * scale;
+                    points = [
+                        { x: code.location.topLeftCorner.x * scaleW, y: code.location.topLeftCorner.y * scaleH },
+                        { x: code.location.topRightCorner.x * scaleW, y: code.location.topRightCorner.y * scaleH },
+                        { x: code.location.bottomRightCorner.x * scaleW, y: code.location.bottomRightCorner.y * scaleH },
+                        { x: code.location.bottomLeftCorner.x * scaleW, y: code.location.bottomLeftCorner.y * scaleH }
+                    ];
+                    return;
+                }
+            } catch (e) {}
+
+            // 2. Если не вышло, ищем границы темных пикселей
+            let minX = w, minY = h, maxX = 0, maxY = 0;
+            let foundDark = false;
+
+            for (let y = 0; y < h; y += 2) {
+                for (let x = 0; x < w; x += 2) {
+                    const i = (y * w + x) * 4;
+                    if (imageData.data[i] < 100 && imageData.data[i+1] < 100 && imageData.data[i+2] < 100) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                        foundDark = true;
+                    }
+                }
+            }
+
+            if (foundDark) {
+                const scaleW = (imgWidth / w) * scale;
+                const scaleH = (imgHeight / h) * scale;
+                const pad = 15;
+                points = [
+                    { x: Math.max(0, (minX - pad) * scaleW), y: Math.max(0, (minY - pad) * scaleH) },
+                    { x: Math.min(canvas.width, (maxX + pad) * scaleW), y: Math.max(0, (minY - pad) * scaleH) },
+                    { x: Math.min(canvas.width, (maxX + pad) * scaleW), y: Math.min(canvas.height, (maxY + pad) * scaleH) },
+                    { x: Math.max(0, (minX - pad) * scaleW), y: Math.min(canvas.height, (maxY + pad) * scaleH) }
+                ];
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (img.complete) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+            if (points.length === 4) {
+                drawGrid();
+                drawBorder();
+                drawHandles();
+            }
+        }
+
+        function drawGrid() {
+            const N = 25; 
+            ctx.strokeStyle = 'rgba(0, 255, 128, 0.4)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let i = 0; i <= N; i++) {
+                const ratio = i / N;
+                let startX = points[0].x * (1 - ratio) + points[1].x * ratio;
+                let startY = points[0].y * (1 - ratio) + points[1].y * ratio;
+                let endX = points[3].x * (1 - ratio) + points[2].x * ratio;
+                let endY = points[3].y * (1 - ratio) + points[2].y * ratio;
+                ctx.moveTo(startX, startY);
+                ctx.lineTo(endX, endY);
+
+                let leftX = points[0].x * (1 - ratio) + points[3].x * ratio;
+                let leftY = points[0].y * (1 - ratio) + points[3].y * ratio;
+                let rightX = points[1].x * (1 - ratio) + points[2].x * ratio;
+                let rightY = points[1].y * (1 - ratio) + points[2].y * ratio;
+                ctx.moveTo(leftX, leftY);
+                ctx.lineTo(rightX, rightY);
+            }
+            ctx.stroke();
+        }
+
+        function drawBorder() {
+            ctx.beginPath();
+            ctx.moveTo(points[0].x, points[0].y);
+            for (let i = 1; i < 4; i++) ctx.lineTo(points[i].x, points[i].y);
+            ctx.closePath();
+            ctx.strokeStyle = '#00FF80';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+
+        function drawHandles() {
+            points.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.strokeStyle = '#00FF80';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+            });
+        }
+
+        function getCoords(e) {
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        }
+
+        function startDrag(e) {
+            const coords = getCoords(e);
+            points.forEach((p, i) => {
+                const dist = Math.hypot(p.x - coords.x, p.y - coords.y);
+                if (dist < 40) draggingIndex = i;
+            });
+        }
+
+        function moveDrag(e) {
+            if (draggingIndex === -1) return;
+            e.preventDefault();
+            const coords = getCoords(e);
+            points[draggingIndex].x = Math.max(0, Math.min(canvas.width, coords.x));
+            points[draggingIndex].y = Math.max(0, Math.min(canvas.height, coords.y));
+            draw();
+        }
+
+        function endDrag() { draggingIndex = -1; }
+
+        canvas.addEventListener('touchstart', startDrag, {passive: false});
+        canvas.addEventListener('touchmove', moveDrag, {passive: false});
+        canvas.addEventListener('touchend', endDrag);
+        canvas.addEventListener('mousedown', startDrag);
+        canvas.addEventListener('mousemove', moveDrag);
+        canvas.addEventListener('mouseup', endDrag);
+
+        function sendData() {
+            if (points.length !== 4) return;
+            const result = points.map(p => ({ x: p.x / scale, y: p.y / scale }));
+            tg.sendData(JSON.stringify(result));
+            tg.close();
+        }
+    </script>
+</body>
+</html>
