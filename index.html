@@ -47,6 +47,7 @@
         }
 
         function initImage(src) {
+            img.crossOrigin = "Anonymous"; // Важно для загрузки с хостинга
             img.src = src;
             img.onload = () => {
                 imgWidth = img.width;
@@ -73,6 +74,7 @@
         }
 
         function findQrCode(imageObj) {
+            // Пытаемся найти код автоматически
             const maxDim = 2000; 
             let w = imgWidth, h = imgHeight;
             if (w > maxDim || h > maxDim) {
@@ -89,7 +91,6 @@
             
             const imageData = offCtx.getImageData(0, 0, w, h);
 
-            // 1. Пытаемся распознать через jsQR
             try {
                 const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "attemptBoth" });
                 if (code && code.location) {
@@ -105,7 +106,7 @@
                 }
             } catch (e) {}
 
-            // 2. Если не вышло, ищем границы темных пикселей
+            // Если не вышло, ищем границы темных пикселей
             let minX = w, minY = h, maxX = 0, maxY = 0;
             let foundDark = false;
 
