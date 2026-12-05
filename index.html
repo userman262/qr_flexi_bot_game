@@ -43,7 +43,7 @@
         }
 
         function initImage(src) {
-            img.crossOrigin = "Anonymous"; // ВАЖНО для загрузки с хостингов
+            img.crossOrigin = "Anonymous"; 
             img.src = src;
             img.onload = () => {
                 imgWidth = img.width;
@@ -56,14 +56,14 @@
                 canvas.width = img.width * scale;
                 canvas.height = img.height * scale;
                 
-                // НАЧАЛЬНАЯ СЕТКА (занимает центр, 50% от размера)
+                // Сетка по умолчанию занимает 40% от центра
                 const w = canvas.width;
                 const h = canvas.height;
                 points = [
-                    {x: w*0.25, y: h*0.25}, 
-                    {x: w*0.75, y: h*0.25}, 
-                    {x: w*0.75, y: h*0.75}, 
-                    {x: w*0.25, y: h*0.75}
+                    {x: w*0.3, y: h*0.3}, 
+                    {x: w*0.7, y: h*0.3}, 
+                    {x: w*0.7, y: h*0.7}, 
+                    {x: w*0.3, y: h*0.7}
                 ];
                 
                 findQrCode(img);
@@ -89,7 +89,6 @@
             try {
                 const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "attemptBoth" });
                 if (code && code.location) {
-                    console.log("Автопоиск сработал!");
                     const scaleW = (imgWidth / w) * scale;
                     const scaleH = (imgHeight / h) * scale;
                     points = [
@@ -98,10 +97,8 @@
                         { x: code.location.bottomRightCorner.x * scaleW, y: code.location.bottomRightCorner.y * scaleH },
                         { x: code.location.bottomLeftCorner.x * scaleW, y: code.location.bottomLeftCorner.y * scaleH }
                     ];
-                    return;
                 }
             } catch (e) {}
-            console.log("Автопоиск не сработал, оставляю сетку в центре.");
         }
 
         function draw() {
@@ -150,7 +147,7 @@
         function drawHandles() {
             points.forEach(p => {
                 ctx.beginPath();
-                ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); // УМЕНЬШИЛИ РАДИУС ДО 7
+                ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); // ЕЩЕ МЕНЬШЕ
                 ctx.fillStyle = '#ffffff';
                 ctx.fill();
                 ctx.strokeStyle = '#00FF80';
@@ -170,7 +167,7 @@
             const coords = getCoords(e);
             points.forEach((p, i) => {
                 const dist = Math.hypot(p.x - coords.x, p.y - coords.y);
-                if (dist < 30) draggingIndex = i; // УМЕНЬШИЛИ ЗОНУ ЗАХВАТА ДО 30
+                if (dist < 25) draggingIndex = i; // Зона захвата 25px
             });
         }
 
@@ -195,10 +192,17 @@
         function sendData() {
             if (points.length !== 4) return;
             const result = points.map(p => ({ x: Math.round(p.x / scale), y: Math.round(p.y / scale) }));
-            console.log("Отправляю координаты:", result);
-            tg.sendData(JSON.stringify(result));
-            // Задержка перед закрытием, чтобы данные точно ушли
-            setTimeout(() => { tg.close(); }, 500); 
+            
+            try {
+                tg.sendData(JSON.stringify(result));
+                // Если мы в браузере, покажем окошко
+                if (window.Telegram.WebApp.initData === "") {
+                    alert("Данные отправлены (тестовый режим): " + JSON.stringify(result));
+                }
+                setTimeout(() => { tg.close(); }, 500);
+            } catch (err) {
+                alert("Ошибка WebApp: " + err.message);
+            }
         }
     </script>
 </body>
